@@ -1,0 +1,107 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "source_bundle/**"
+      - ".github/workflows/build-windows.yml"
+      - "*.go"
+      - "go.mod"
+      - "build/**"
+      - "assets/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # Avoid an endless build loop when this workflow commits generated resources.
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install asset-generation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcairo2-dev pkg-config
+          python -m pip install --upgrade pip
+          python -m pip install Pillow CairoSVG numpy
+
+      - name: Restore v13 source bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat source_bundle/v13.tar.xz.b64.part* > /tmp/koshkikroshki-v13.tar.xz.b64
+          test "$(wc -c < /tmp/koshkikroshki-v13.tar.xz.b64)" -eq 64492
+          base64 --decode /tmp/koshkikroshki-v13.tar.xz.b64 > /tmp/koshkikroshki-v13.tar.xz
+          xz --test /tmp/koshkikroshki-v13.tar.xz
+          tar -xJf /tmp/koshkikroshki-v13.tar.xz -C .
+
+      - name: Generate game assets
+        run: |
+          python build/generate_assets_v13.py
+          python build/make_audio.py
+          python - <<'PY'
+          from PIL import Image
+          icon_source = Image.open("assets/cat_archer_0_350x350.png").convert("RGBA")
+          icon_source.save(
+              "assets/game_icon.ico",
+              format="ICO",
+              sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)],
+          )
+          PY
+
+      - name: Test and vet
+        run: |
+          go test ./...
+          go vet ./...
+
+      - name: Commit materialized source and generated assets
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f -- '*.go' go.mod '*.txt' '*.bat' build assets preview_*.png
+          if ! git diff --cached --quiet; then
+            git commit -m "Import v13 source tree and generated game assets"
+            git push
+          fi
+
+      - name: Build Windows x64 executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-H=windowsgui -s -w" -o dist/KoshkiKroshki.exe .
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/KoshkiKroshki_v13_Debug.exe .
+          cp README_RU.txt START_WITH_LOG.bat dist/
+          (cd dist && zip -q KoshkiKroshki_v13_Windows.zip KoshkiKroshki.exe KoshkiKroshki_v13_Debug.exe README_RU.txt START_WITH_LOG.bat)
+          zip -qr dist/KoshkiKroshki_v13_Source.zip . -x '.git/*' 'dist/*' 'source_bundle/*'
+
+      - name: Upload Windows build and source package
+        uses: actions/upload-artifact@v4
+        with:
+          name: KoshkiKroshki-v13-Windows-and-Source
+          path: |
+            dist/KoshkiKroshki.exe
+            dist/KoshkiKroshki_v13_Debug.exe
+            dist/KoshkiKroshki_v13_Windows.zip
+            dist/KoshkiKroshki_v13_Source.zip
+          if-no-files-found: error
+          retention-days: 30
