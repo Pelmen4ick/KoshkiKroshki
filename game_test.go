@@ -26,6 +26,20 @@ func TestPlaceTowerCostAndOccupiedCell(t *testing.T) {
 	}
 }
 
+func TestBattlefieldOrientation(t *testing.T) {
+	if CastleX >= EnemySpawnX {
+		t.Fatalf("castle must be left of the enemy gate: castle=%.1f spawn=%.1f", CastleX, EnemySpawnX)
+	}
+	for i := 1; i < len(TowerX); i++ {
+		if TowerX[i] <= TowerX[i-1] {
+			t.Fatalf("defender columns must progress left-to-right: %v", TowerX)
+		}
+	}
+	if TowerX[0] >= EnemySpawnX || TowerX[len(TowerX)-1] >= EnemySpawnX {
+		t.Fatal("all defender positions must be to the left of the enemy entry")
+	}
+}
+
 func TestWaveSpawnAndEnemyAdvance(t *testing.T) {
 	g := NewGame()
 	g.StartMission(0, false)
@@ -42,17 +56,17 @@ func TestWaveSpawnAndEnemyAdvance(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		g.Update(0.05)
 	}
-	if g.Enemies[0].X <= before {
-		t.Fatal("dogs must advance from left to right")
+	if g.Enemies[0].X >= before {
+		t.Fatal("dogs must advance from right to left")
 	}
 }
 
 func TestTowerProjectileDamagesEnemy(t *testing.T) {
 	g := NewGame()
 	g.StartMission(0, false)
-	g.Towers = []Tower{{ID: 1, Type: 0, Lane: 0, Col: 0, Level: 1, Cooldown: 0, X: 475, Y: LaneY[0]}}
+	g.Towers = []Tower{{ID: 1, Type: 0, Lane: 0, Col: 0, Level: 1, Cooldown: 0, X: 285, Y: LaneY[0]}}
 	d := DogDefs["puppy"]
-	g.Enemies = []Enemy{{ID: 2, Kind: "puppy", Lane: 0, X: 300, Y: LaneY[0], HP: d.HP, MaxHP: d.HP, Speed: d.Speed, Armor: d.Armor}}
+	g.Enemies = []Enemy{{ID: 2, Kind: "puppy", Lane: 0, X: 500, Y: LaneY[0], HP: d.HP, MaxHP: d.HP, Speed: d.Speed, Armor: d.Armor}}
 	g.NextID = 3
 	g.Update(0.05)
 	if len(g.Projectiles) == 0 {
@@ -99,7 +113,7 @@ func TestLeakDamagesCastle(t *testing.T) {
 	g := NewGame()
 	g.StartMission(0, false)
 	d := DogDefs["puppy"]
-	g.Enemies = []Enemy{{ID: 1, Kind: "puppy", Lane: 0, X: CastleX - 1, Y: LaneY[0], HP: d.HP, MaxHP: d.HP, Speed: d.Speed, Leak: d.Leak}}
+	g.Enemies = []Enemy{{ID: 1, Kind: "puppy", Lane: 0, X: CastleX + 1, Y: LaneY[0], HP: d.HP, MaxHP: d.HP, Speed: d.Speed, Leak: d.Leak}}
 	g.Update(0.05)
 	if g.CastleHP >= 100 {
 		t.Fatal("leaking dog should damage the castle")
@@ -162,11 +176,30 @@ func TestAllDemoChaptersAreCompletable(t *testing.T) {
 	}
 }
 
+func TestAttackAnimationDoesNotRestartOnRapidFire(t *testing.T) {
+	g := NewGame()
+	g.StartMission(0, false)
+	d := DogDefs["puppy"]
+	g.Towers = []Tower{{ID: 1, Type: 0, Lane: 0, Col: 0, Level: 1, Cooldown: 0, X: 285, Y: LaneY[0]}}
+	g.Enemies = []Enemy{{ID: 2, Kind: "puppy", Lane: 0, X: 500, Y: LaneY[0], HP: d.HP * 4, MaxHP: d.HP * 4, Speed: d.Speed, Armor: d.Armor}}
+	g.NextID = 3
+	g.Update(0.05)
+	if g.Towers[0].Flash <= 0 {
+		t.Fatal("first shot should start an attack animation")
+	}
+	g.Towers[0].Cooldown = 0 // simulate a fast repeat shot before the animation ends
+	remaining := g.Towers[0].Flash
+	g.Update(0.05)
+	if g.Towers[0].Flash >= remaining {
+		t.Fatalf("rapid fire restarted the attack animation: before %.3f, after %.3f", remaining, g.Towers[0].Flash)
+	}
+}
+
 func TestAnimationFrameRates(t *testing.T) {
-	if CatAnimFrames != 24 || CatIdleFrames != 12 || CatAttackFrames != 12 {
+	if CatAnimFrames != 28 || CatIdleFrames != 16 || CatAttackFrames != 12 {
 		t.Fatalf("unexpected cat animation layout: idle=%d attack=%d total=%d", CatIdleFrames, CatAttackFrames, CatAnimFrames)
 	}
-	if DogAnimFrames != 16 || DogAnimFPS != 16 {
+	if DogAnimFrames != 24 || DogAnimFPS != 24 {
 		t.Fatalf("unexpected dog animation layout: frames=%d fps=%d", DogAnimFrames, DogAnimFPS)
 	}
 	g := NewGame()
@@ -174,7 +207,7 @@ func TestAnimationFrameRates(t *testing.T) {
 	d := DogDefs["puppy"]
 	g.Enemies = []Enemy{{ID: 1, Kind: "puppy", Lane: 0, X: 200, Y: LaneY[0], HP: d.HP, MaxHP: d.HP, Speed: d.Speed, Armor: d.Armor}}
 	g.Update(0.05)
-	if got, want := g.Enemies[0].Anim, 0.8; math.Abs(got-want) > 1e-9 {
+	if got, want := g.Enemies[0].Anim, 1.2; math.Abs(got-want) > 1e-9 {
 		t.Fatalf("dog animation clock = %.3f, want %.3f", got, want)
 	}
 }

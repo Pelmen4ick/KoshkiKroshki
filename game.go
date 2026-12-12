@@ -14,17 +14,18 @@ const (
 	LaneCount       = 5
 	MissionCount    = 3
 	WavesPerMission = 4
-	CastleX         = 1360.0
-	CatIdleFrames   = 12
+	CastleX         = 120.0
+	EnemySpawnX     = 1505.0
+	CatIdleFrames   = 16
 	CatAttackFrames = 12
 	CatAnimFrames   = CatIdleFrames + CatAttackFrames
-	CatIdleFPS      = 12
-	DogAnimFrames   = 16
-	DogAnimFPS      = 16
+	CatIdleFPS      = 16
+	DogAnimFrames   = 24
+	DogAnimFPS      = 24
 )
 
 var LaneY = [LaneCount]float64{268, 380, 492, 604, 716}
-var TowerX = [5]float64{475, 645, 815, 985, 1155}
+var TowerX = [5]float64{285, 445, 605, 765, 925}
 
 type CatDef struct {
 	ID, Name, ShortName, Role, Sprite             string
@@ -264,7 +265,7 @@ func (g *Game) spawnEnemy() {
 		lane = (g.Mission + 2) % LaneCount
 	}
 	d := DogDefs[kind]
-	e := Enemy{ID: g.NextID, Kind: kind, Lane: lane, X: 92, Y: LaneY[lane], HP: d.HP * (1 + float64(g.Mission)*0.12), MaxHP: d.HP * (1 + float64(g.Mission)*0.12), Speed: d.Speed * (1 + float64(g.Mission)*0.04), Reward: d.Reward, Leak: d.Leak, Armor: d.Armor, Anim: float64(g.Spawned) * 0.7}
+	e := Enemy{ID: g.NextID, Kind: kind, Lane: lane, X: EnemySpawnX, Y: LaneY[lane], HP: d.HP * (1 + float64(g.Mission)*0.12), MaxHP: d.HP * (1 + float64(g.Mission)*0.12), Speed: d.Speed * (1 + float64(g.Mission)*0.04), Reward: d.Reward, Leak: d.Leak, Armor: d.Armor, Anim: float64(g.Spawned) * 0.7}
 	g.NextID++
 	g.Enemies = append(g.Enemies, e)
 	g.WaveRemaining--
@@ -304,7 +305,7 @@ func (g *Game) Update(dt float64) {
 			g.WaveTimer = 1.30 + float64(g.Mission)*0.08
 		}
 	}
-	// Enemies advance from the left towards the cat fortress on the right.
+	// Enemies advance from the RIGHT towards the cat fortress on the LEFT.
 	for i := range g.Enemies {
 		e := &g.Enemies[i]
 		if e.HP <= 0 {
@@ -317,15 +318,15 @@ func (g *Game) Update(dt float64) {
 		if e.SlowTimer > 0 {
 			slow = 0.47
 		}
-		e.X += e.Speed * slow * dt
-		if e.X >= CastleX {
+		e.X -= e.Speed * slow * dt
+		if e.X <= CastleX {
 			g.CastleHP -= e.Leak
 			e.HP = 0
 			g.spawnParticles(CastleX-30, e.Y, "impact", 18)
 			g.toast("Пёс прорвался к крепости!", 1.7)
 		}
 	}
-	// Towers select the nearest living enemy in their lane and fire to the left.
+	// Towers select the nearest living enemy to their RIGHT and fire toward the gate.
 	for i := range g.Towers {
 		t := &g.Towers[i]
 		if t.Flash > 0 {
@@ -353,10 +354,10 @@ func (g *Game) Update(dt float64) {
 		bestDist := def.Range + 1
 		for j := range g.Enemies {
 			e := &g.Enemies[j]
-			if e.HP <= 0 || e.Lane != t.Lane || e.X >= t.X {
+			if e.HP <= 0 || e.Lane != t.Lane || e.X <= t.X {
 				continue
 			}
-			d := t.X - e.X
+			d := e.X - t.X
 			if d <= def.Range && d < bestDist {
 				best = j
 				bestDist = d
@@ -365,7 +366,7 @@ func (g *Game) Update(dt float64) {
 		if best >= 0 {
 			e := g.Enemies[best]
 			damage := def.Damage * (1 + 0.38*float64(t.Level-1))
-			p := Projectile{X: t.X - 25, Y: t.Y - 30, Speed: 470, TargetID: e.ID, Damage: damage, Splash: def.Splash, Kind: def.ID, Slow: def.Slow}
+			p := Projectile{X: t.X + 25, Y: t.Y - 30, Speed: 470, TargetID: e.ID, Damage: damage, Splash: def.Splash, Kind: def.ID, Slow: def.Slow}
 			if t.Type == 2 {
 				p.Speed = 360
 			}
@@ -374,14 +375,18 @@ func (g *Game) Update(dt float64) {
 			}
 			g.Projectiles = append(g.Projectiles, p)
 			t.Cooldown = def.Rate * (1 - float64(t.Level-1)*0.12)
-			t.Flash = 0.48
-			g.spawnParticles(t.X-17, t.Y-38, "muzzle", 3)
+			// Do not restart an attack animation when a faster game speed causes
+			// the next shot before the current 12-frame sequence has finished.
+			if t.Flash <= 0 {
+				t.Flash = 0.48
+			}
+			g.spawnParticles(t.X+17, t.Y-38, "muzzle", 3)
 		}
 	}
 	// Projectiles track target position; impact applies armor, splash and status effects.
 	for i := range g.Projectiles {
 		p := &g.Projectiles[i]
-		p.X -= p.Speed * dt
+		p.X += p.Speed * dt
 		target := -1
 		for j := range g.Enemies {
 			if g.Enemies[j].ID == p.TargetID && g.Enemies[j].HP > 0 {
@@ -394,7 +399,7 @@ func (g *Game) Update(dt float64) {
 			continue
 		}
 		e := &g.Enemies[target]
-		if p.X <= e.X+8 {
+		if p.X >= e.X-8 {
 			g.hitEnemy(target, p)
 			p.Damage = 0
 		}
@@ -412,7 +417,7 @@ func (g *Game) Update(dt float64) {
 	for i := range g.Enemies {
 		e := g.Enemies[i]
 		if e.HP <= 0 {
-			if e.X < CastleX-5 && e.X > 90 {
+			if e.X > CastleX+5 && e.X < EnemySpawnX {
 				g.Coins += int(e.Reward)
 				g.spawnParticles(e.X, e.Y-20, "coin", 7)
 			}

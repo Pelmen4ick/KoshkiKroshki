@@ -44,7 +44,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install Pillow CairoSVG numpy
 
-      - name: Restore v13 source bundle
+      - name: Restore v13 source bundle only for an empty bootstrap
+        if: ${{ hashFiles('main_windows.go') == '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -57,6 +58,7 @@ jobs:
       - name: Generate game assets
         run: |
           python build/generate_assets_v13.py
+          python build/generate_assets_v14.py
           python build/make_audio.py
           python - <<'PY'
           from PIL import Image
@@ -89,19 +91,19 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-H=windowsgui -s -w" -o dist/KoshkiKroshki.exe .
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/KoshkiKroshki_v13_Debug.exe .
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/KoshkiKroshki_v14_Debug.exe .
           cp README_RU.txt START_WITH_LOG.bat dist/
-          (cd dist && zip -q KoshkiKroshki_v13_Windows.zip KoshkiKroshki.exe KoshkiKroshki_v13_Debug.exe README_RU.txt START_WITH_LOG.bat)
-          zip -qr dist/KoshkiKroshki_v13_Source.zip . -x '.git/*' 'dist/*' 'source_bundle/*'
+          (cd dist && zip -q KoshkiKroshki_v14_Windows.zip KoshkiKroshki.exe KoshkiKroshki_v14_Debug.exe README_RU.txt START_WITH_LOG.bat)
+          zip -qr dist/KoshkiKroshki_v14_Source.zip . -x '.git/*' 'dist/*' 'source_bundle/*'
 
       - name: Upload Windows build and source package
         uses: actions/upload-artifact@v4
         with:
-          name: KoshkiKroshki-v13-Windows-and-Source
+          name: KoshkiKroshki-v14-Windows-and-Source
           path: |
             dist/KoshkiKroshki.exe
-            dist/KoshkiKroshki_v13_Debug.exe
-            dist/KoshkiKroshki_v13_Windows.zip
-            dist/KoshkiKroshki_v13_Source.zip
+            dist/KoshkiKroshki_v14_Debug.exe
+            dist/KoshkiKroshki_v14_Windows.zip
+            dist/KoshkiKroshki_v14_Source.zip
           if-no-files-found: error
           retention-days: 30

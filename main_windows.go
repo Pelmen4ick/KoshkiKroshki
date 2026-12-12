@@ -243,7 +243,7 @@ func main() {
 	app = &App{Game: NewGame(), Fonts: map[string]uintptr{}, Images: map[string]*Bitmap{}, Running: true, LastFrame: time.Now()}
 	instance, _, _ := pGetModuleHandle.Call(0)
 	className, _ := syscall.UTF16PtrFromString("KoshkiKroshkiNativeWindow")
-	title, _ := syscall.UTF16PtrFromString("Кошки-Крошки — защита кошачьего королевства v13")
+	title, _ := syscall.UTF16PtrFromString("Кошки-Крошки — защита кошачьего королевства v14")
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
 	wc := WNDCLASSEX{CbSize: uint32(unsafe.Sizeof(WNDCLASSEX{})), Style: 0x0002 | 0x0001, LpfnWndProc: wndProcCallback, HInstance: instance, HCursor: cursor, HbrBackground: 0, LpszClassName: className}
 	if r, _, _ := pRegisterClassEx.Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
@@ -295,7 +295,7 @@ func main() {
 	}
 	writeStartupLog("Окно создано; показываю экран загрузки")
 	app.Loading = true
-	app.LoadTotal = 4 + 6*(CatAnimFrames*2+3) + 1 + 8 + 5*DogAnimFrames // maps + cat frames/cards + mage icon + menu portraits + dogs
+	app.LoadTotal = 4 + 6*(CatAnimFrames+3) + 1 + 8 + 5*DogAnimFrames // maps + cat frames/cards + mage icon + menu portraits + dogs
 	pShowWindow.Call(app.Wnd, SW_SHOW)
 	pInvalidateRect.Call(app.Wnd, 0, 0)
 	pUpdateWindow.Call(app.Wnd)
@@ -310,15 +310,15 @@ func main() {
 	writeStartupLog("Ресурсы загружены за %s; %d изображений", time.Since(loadStarted).Round(time.Millisecond), app.LoadDone)
 	pInvalidateRect.Call(app.Wnd, 0, 0)
 	pUpdateWindow.Call(app.Wnd)
-	// A steady 30 FPS is sufficient for the frame-based character animation
-	// and avoids saturating slower integrated GPUs with full-canvas GDI redraws.
-	if r, _, _ := pSetTimer.Call(app.Wnd, 1, 33, 0); r == 0 {
+	// A 60 FPS presentation loop reduces visible stepping between pixel-animation frames.
+	// The renderer remains double-buffered and uses pre-sized sprites to keep the workload bounded.
+	if r, _, _ := pSetTimer.Call(app.Wnd, 1, 16, 0); r == 0 {
 		writeStartupLog("SetTimer failed; game loop cannot start")
 		showStartupError("Не удалось запустить игровой цикл Windows.\nПодробности записаны в startup.log.")
 		pDestroyWindow.Call(app.Wnd)
 		return
 	}
-	writeStartupLog("Игровой цикл запущен; client=%dx%d; timer=33ms", app.ClientW, app.ClientH)
+	writeStartupLog("Игровой цикл запущен; client=%dx%d; timer=16ms", app.ClientW, app.ClientH)
 	var msg MSG
 	for {
 		r, _, _ := pGetMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
@@ -473,7 +473,7 @@ func (a *App) loadAssets() bool {
 	cats := []string{"archer", "cannon", "mage", "guard", "bomber", "medic"}
 	for _, cat := range cats {
 		for frame := 0; frame < CatAnimFrames; frame++ {
-			for _, size := range []int{148, 154} {
+			for _, size := range []int{148} {
 				load(fmt.Sprintf("cat_%s_%d_%dx%d.png", cat, frame, size, size))
 			}
 		}
@@ -648,7 +648,9 @@ func (a *App) paint(target uintptr) {
 	a.render(a.BackDC)
 	a.fill(a.PresentDC, 0, 0, a.ClientW, a.ClientH, color(14, 17, 24))
 	pSetStretchMode := gdi32.NewProc("SetStretchBltMode")
-	pSetStretchMode.Call(a.PresentDC, 4)
+	// COLORONCOLOR preserves crisp pixel edges when the logical 1600x900 frame
+	// is fitted to a smaller laptop or monitor. HALFTONE softened every sprite.
+	pSetStretchMode.Call(a.PresentDC, 3)
 	scale := math.Min(float64(a.ClientW)/ScreenW, float64(a.ClientH)/ScreenH)
 	dw, dh := int(float64(ScreenW)*scale), int(float64(ScreenH)*scale)
 	offX, offY := (a.ClientW-dw)/2, (a.ClientH-dh)/2
@@ -667,7 +669,7 @@ func (a *App) drawOpaqueImage(dc uintptr, name string, x, y, w, h int) {
 		pBitBlt.Call(dc, uintptr(x), uintptr(y), uintptr(w), uintptr(h), b.DC, 0, 0, SRCCOPY)
 		return
 	}
-	pSetStretchBltMode.Call(dc, 4)
+	pSetStretchBltMode.Call(dc, 3) // COLORONCOLOR keeps pixel-art map thumbnails crisp
 	pSetBrushOrgEx.Call(dc, 0, 0, 0)
 	pStretchBlt.Call(dc, uintptr(x), uintptr(y), uintptr(w), uintptr(h), b.DC, 0, 0, uintptr(b.W), uintptr(b.H), SRCCOPY)
 }
@@ -694,7 +696,7 @@ func (a *App) drawImage(dc uintptr, name string, x, y, w, h int) {
 		pAlphaBlend.Call(dc, uintptr(x), uintptr(y), uintptr(w), uintptr(h), b.DC, 0, 0, uintptr(w), uintptr(h), uintptr(0x01FF0000))
 		return
 	}
-	pSetStretchBltMode.Call(dc, 4) // HALFTONE fallback for unexpected sizes
+	pSetStretchBltMode.Call(dc, 3) // nearest-neighbour fallback keeps pixel edges crisp
 	pSetBrushOrgEx.Call(dc, 0, 0, 0)
 	pAlphaBlend.Call(dc, uintptr(x), uintptr(y), uintptr(w), uintptr(h), b.DC, 0, 0, uintptr(b.W), uintptr(b.H), uintptr(0x01FF0000))
 }
@@ -995,8 +997,7 @@ func (a *App) drawCampaign(dc uintptr) {
 			a.paw(dc, x+27, y+388, 26, color(128, 119, 108))
 			a.text(dc, "ЗАКРЫТО", x+65, y+386, 150, 30, 18, color(158, 147, 130), true, DT_LEFT|DT_VCENTER|DT_SINGLELINE)
 		} else {
-			a.button(dc, "ВСТУПИТЬ В БОЙ", x+22, y+390, 386, 58, a.hit(x+22, y+390, 386, 58), true, false)
-		}
+			a.button(dc, "ВСТУПИТЬ В БОЙ", x+22, y+390, 386, 58, a.hit(x+22, y+390, 386, 58), true, false)		}
 		stars := g.Save.Stars[i]
 		starText := "☆☆☆"
 		if stars == 1 {
@@ -1015,9 +1016,16 @@ func (a *App) drawCampaign(dc uintptr) {
 
 func (a *App) drawGame(dc uintptr) {
 	g := a.Game
-	// Lane deployment markers, stone pads and row markers.
+	// Pixel-grid deployment board. Every cell is a real placement target;
+	// the castle stays on the LEFT and the dog gate stays on the RIGHT.
+	a.text(dc, "КОШАЧЬЯ ОБОРОНА", 520, 105, 360, 28, 17, color(247, 235, 204), true, DT_CENTER|DT_VCENTER|DT_SINGLELINE)
+	a.text(dc, "КОТЫ  ←  ЗАЩИТА  →  СОБАКИ", 520, 132, 360, 21, 12, color(224, 214, 188), true, DT_CENTER|DT_VCENTER|DT_SINGLELINE)
+
 	for lane := 0; lane < LaneCount; lane++ {
 		y := int(LaneY[lane])
+		// Row marker: a compact carved number, not a bulky circular badge.
+		a.rect(dc, 184, y-15, 30, 30, color(73, 82, 62), color(39, 50, 45), 2)
+		a.text(dc, fmt.Sprintf("%d", lane+1), 184, y-15, 30, 30, 16, color(241, 220, 174), true, DT_CENTER|DT_VCENTER|DT_SINGLELINE)
 		for col, xv := range TowerX {
 			x := int(xv)
 			occupied := false
@@ -1027,39 +1035,64 @@ func (a *App) drawGame(dc uintptr) {
 					break
 				}
 			}
+			hovered := false
+			if g.SelectedType >= 0 || g.Dragging {
+				if l, c, ok := a.boardCellAt(a.CursorX, a.CursorY); ok && l == lane && c == col {
+					hovered = true
+				}
+			}
+			fill, edge, inset := color(77, 104, 76), color(43, 62, 54), color(129, 154, 104)
 			if occupied {
-				if g.SelectedTower >= 0 {
-					for _, t := range g.Towers {
-						if t.Lane == lane && t.Col == col && t.ID == g.SelectedTower {
-							a.ellipse(dc, x-57, y-28, 114, 55, color(102, 137, 83), color(255, 222, 148), 3)
-						}
-					}
+				fill, edge, inset = color(65, 87, 67), color(44, 58, 52), color(105, 126, 91)
+			}
+			if g.SelectedType >= 0 || g.Dragging {
+				if !occupied {
+					fill, edge, inset = color(89, 128, 84), color(42, 77, 58), color(178, 205, 125)
 				}
-			} else if g.SelectedType >= 0 || g.Dragging {
-				baseFill, baseEdge := color(115, 145, 83), color(231, 207, 151)
-				if g.Dragging {
-					l, c := a.cellFromPoint(g.DragX, g.DragY)
-					if l == lane && c == col {
-						baseFill, baseEdge = color(135, 169, 96), color(255, 231, 171)
-					}
-				}
-				a.ellipse(dc, x-43, y-1, 86, 38, baseFill, baseEdge, 3)
-				a.paw(dc, x-9, y+8, 18, color(245, 225, 183))
+			}
+			if hovered {
+				fill, edge, inset = color(129, 157, 88), color(247, 218, 132), color(255, 238, 183)
+			}
+			// Square corners and nested 1px frames make the board feel like pixel art.
+			a.rect(dc, x-66, y-43, 132, 86, fill, edge, 3)
+			a.rect(dc, x-60, y-37, 120, 74, fill, inset, 1)
+			a.line(dc, x-56, y-33, x+55, y-33, color(212, 220, 157), 1)
+			a.line(dc, x-56, y+32, x+55, y+32, color(49, 71, 54), 1)
+			if !occupied && (g.SelectedType >= 0 || g.Dragging) {
+				// A small plus-shaped pixel marker communicates an available cell.
+				a.rect(dc, x-2, y-7, 4, 14, color(216, 226, 165), color(216, 226, 165), 1)
+				a.rect(dc, x-7, y-2, 14, 4, color(216, 226, 165), color(216, 226, 165), 1)
 			}
 		}
 	}
-	// Towers are drawn in a consistent layer behind the enemies.
+
+	// Towers are drawn over their tile pads. Selection uses four crisp corner
+	// brackets around the actual character bounds rather than a muddy oval.
 	for i := range g.Towers {
 		t := &g.Towers[i]
 		x, y := int(t.X), int(t.Y)
 		if g.SelectedTower == t.ID {
-			a.ellipse(dc, x-57, y-63, 114, 114, color(71, 100, 65), color(251, 218, 137), 3)
+			top, bottom := y-132, y+23
+			left, right := x-78, x+78
+			for _, sx := range []int{-1, 1} {
+				for _, sy := range []int{-1, 1} {
+					cx := x + sx*78
+					cy := y + sy*155/2
+					if sy < 0 {
+						cy = top
+					} else {
+						cy = bottom
+					}
+					a.line(dc, cx, cy, cx-sx*17, cy, color(255, 224, 145), 4)
+					a.line(dc, cx, cy, cx, cy-sy*17, color(255, 224, 145), 4)
+				}
+			}
+			a.line(dc, left+18, top+1, right-18, top+1, color(240, 203, 124), 1)
+			a.round(dc, x-26, y+27, 52, 16, 2, color(57, 78, 60), color(255, 224, 145), 2)
+			a.text(dc, fmt.Sprintf("УР. %d", t.Level), x-25, y+27, 50, 16, 10, color(255, 238, 196), true, DT_CENTER|DT_VCENTER|DT_SINGLELINE)
 		}
 		frame := int((g.GameTime*float64(CatIdleFPS) + float64(i)*0.42)) % CatIdleFrames
 		size := 148
-		if t.Level > 1 {
-			size = 154
-		}
 		spriteX, spriteY := x, y-size+20
 		if t.Flash > 0 {
 			progress := math.Max(0, math.Min(0.999, (0.48-t.Flash)/0.48))
@@ -1068,17 +1101,17 @@ func (a *App) drawGame(dc uintptr) {
 		name := fmt.Sprintf("cat_%s_%d.png", CatDefs[t.Type].Sprite, frame)
 		a.drawImage(dc, name, spriteX-size/2, spriteY, size, size)
 		if t.Flash > 0 {
-			// Small, readable attack sparks; avoid opaque flashes covering the character.
-			a.star(dc, x-28, y-78, 10, color(255, 231, 166))
-			a.star(dc, x+28, y-91, 7, color(255, 248, 216))
+			a.rect(dc, x+29, y-78, 5, 5, color(255, 231, 166), color(255, 231, 166), 1)
+			a.rect(dc, x+39, y-91, 4, 4, color(255, 248, 216), color(255, 248, 216), 1)
 		}
 		if t.Level > 1 {
 			for l := 0; l < t.Level; l++ {
-				a.ellipse(dc, x-15+l*15, y+36, 9, 9, color(247, 193, 96), color(74, 54, 38), 1)
+				a.rect(dc, x-15+l*15, y+38, 7, 7, color(247, 193, 96), color(74, 54, 38), 1)
 			}
 		}
 	}
-	// Enemies walk towards the fortress. Each sprite has two alternating walk frames.
+
+	// Dogs face LEFT and run from the entry gate on the RIGHT toward the keep.
 	for i := range g.Enemies {
 		e := &g.Enemies[i]
 		d := DogDefs[e.Kind]
@@ -1087,8 +1120,7 @@ func (a *App) drawGame(dc uintptr) {
 		w := int(184 * d.Scale)
 		h := int(184 * d.Scale)
 		if e.Kind == "boss" {
-			w = 238
-			h = 238
+			w, h = 238, 238
 		}
 		a.drawImage(dc, fmt.Sprintf("dog_%s_%d.png", d.Sprite, frame), x-w/2, y-h+20, w, h)
 		barW := int(72 * d.Scale)
@@ -1099,43 +1131,43 @@ func (a *App) drawGame(dc uintptr) {
 		if e.Kind == "boss" {
 			barY = y - 178
 		}
-		a.round(dc, x-barW/2, barY, barW, 10, 5, color(37, 34, 34), color(27, 25, 25), 1)
+		a.rect(dc, x-barW/2, barY, barW, 9, color(43, 38, 39), color(37, 31, 33), 1)
 		fill := int(float64(barW-4) * math.Max(0, e.HP/e.MaxHP))
 		if fill > 0 {
-			a.round(dc, x-barW/2+2, barY+2, fill, 6, 3, color(190, 66, 59), color(190, 66, 59), 1)
+			a.fill(dc, x-barW/2+2, barY+2, fill, 5, color(190, 66, 59))
 		}
 		if e.HitFlash > 0 {
-			// Impact feedback is drawn as short sparks instead of a solid oval
-			// that would hide the dog sprite for the duration of the hit flash.
-			a.star(dc, x-23, y-61, 11, color(255, 237, 193))
-			a.star(dc, x+18, y-79, 8, color(255, 255, 236))
-			a.line(dc, x-7, y-84, x+5, y-96, color(255, 208, 124), 3)
+			a.rect(dc, x-23, y-61, 5, 5, color(255, 237, 193), color(255, 237, 193), 1)
+			a.rect(dc, x+18, y-79, 4, 4, color(255, 255, 236), color(255, 255, 236), 1)
+			a.line(dc, x-7, y-84, x+5, y-96, color(255, 208, 124), 2)
 		}
 		if e.SlowTimer > 0 {
-			a.star(dc, x-24, y+9, 7, color(174, 220, 247))
-			a.star(dc, x+23, y+17, 7, color(209, 239, 255))
+			a.rect(dc, x-24, y+9, 5, 5, color(174, 220, 247), color(174, 220, 247), 1)
+			a.rect(dc, x+23, y+17, 5, 5, color(209, 239, 255), color(209, 239, 255), 1)
 		}
 	}
-	// Projectiles: arrows, cannonballs, ice orbs, bombs.
+
+	// Shots travel RIGHT toward the dogs. Arrowheads and muzzle flashes point right.
 	for _, p := range g.Projectiles {
 		switch p.Kind {
 		case "archer":
-			a.line(dc, int(p.X+15), int(p.Y), int(p.X-15), int(p.Y), color(255, 219, 127), 4)
-			a.polygon(dc, []POINT{{int32(p.X - 18), int32(p.Y)}, {int32(p.X - 7), int32(p.Y - 6)}, {int32(p.X - 7), int32(p.Y + 6)}}, color(245, 202, 119), color(139, 91, 42), 1)
+			a.line(dc, int(p.X-15), int(p.Y), int(p.X+15), int(p.Y), color(255, 219, 127), 3)
+			a.polygon(dc, []POINT{{int32(p.X + 18), int32(p.Y)}, {int32(p.X + 7), int32(p.Y - 6)}, {int32(p.X + 7), int32(p.Y + 6)}}, color(245, 202, 119), color(139, 91, 42), 1)
 		case "mage":
-			a.ellipse(dc, int(p.X-10), int(p.Y-10), 20, 20, color(158, 120, 239), color(240, 224, 255), 2)
-			a.ellipse(dc, int(p.X-4), int(p.Y-4), 8, 8, color(255, 255, 255), color(255, 255, 255), 1)
+			a.rect(dc, int(p.X-9), int(p.Y-9), 18, 18, color(158, 120, 239), color(240, 224, 255), 2)
+			a.rect(dc, int(p.X-3), int(p.Y-3), 6, 6, color(255, 255, 255), color(255, 255, 255), 1)
 		case "cannon":
-			a.ellipse(dc, int(p.X-10), int(p.Y-10), 20, 20, color(55, 51, 50), color(236, 190, 114), 2)
+			a.rect(dc, int(p.X-9), int(p.Y-9), 18, 18, color(55, 51, 50), color(236, 190, 114), 2)
 		case "bomber":
-			a.ellipse(dc, int(p.X-13), int(p.Y-13), 26, 26, color(38, 39, 45), color(221, 171, 105), 2)
-			a.line(dc, int(p.X+3), int(p.Y-10), int(p.X+11), int(p.Y-20), color(251, 181, 87), 3)
+			a.rect(dc, int(p.X-11), int(p.Y-11), 22, 22, color(38, 39, 45), color(221, 171, 105), 2)
+			a.line(dc, int(p.X+3), int(p.Y-10), int(p.X+11), int(p.Y-20), color(251, 181, 87), 2)
 		}
 	}
-	// Particles add dust, hit sparks, coins, magic and healing pulses.
+
+	// Square pixels for effects match the new sprite style and avoid soft circles.
 	for _, p := range g.Particles {
 		alpha := math.Max(0, math.Min(1, p.Life/p.MaxLife))
-		size := int(4 + alpha*8)
+		size := int(3 + alpha*6)
 		c := color(238, 207, 148)
 		switch p.Kind {
 		case "impact", "explosion":
@@ -1153,22 +1185,26 @@ func (a *App) drawGame(dc uintptr) {
 		case "place":
 			c = color(213, 198, 150)
 		}
-		a.ellipse(dc, int(p.X)-size/2, int(p.Y)-size/2, size, size, c, c, 1)
+		a.fill(dc, int(p.X)-size/2, int(p.Y)-size/2, size, size, c)
 	}
-	// A translucent-style carried unit follows the pointer during drag-and-drop.
+
+	// The carried cat snaps visually to the cursor but is committed only when
+	// released inside a highlighted cell.
 	if g.Dragging && g.SelectedType >= 0 && g.SelectedType < len(CatDefs) {
 		name := fmt.Sprintf("cat_%s_0.png", CatDefs[g.SelectedType].Sprite)
-		a.ellipse(dc, int(g.DragX)-42, int(g.DragY)-20, 84, 22, color(60, 75, 58), color(246, 207, 135), 2)
+		a.rect(dc, int(g.DragX)-41, int(g.DragY)-13, 82, 18, color(60, 75, 58), color(246, 207, 135), 2)
 		a.drawImage(dc, name, int(g.DragX)-48, int(g.DragY)-102, 96, 96)
 	}
-	// Top bar: resources, wave status and controls.
-	a.round(dc, 18, 16, 304, 68, 17, color(40, 35, 34), color(210, 165, 99), 2)
+
+	// Top HUD: compact resources, castle integrity, wave progress and controls.
+	a.round(dc, 18, 16, 304, 68, 9, color(40, 35, 34), color(210, 165, 99), 2)
 	a.paw(dc, 33, 26, 40, color(239, 185, 91))
 	a.text(dc, fmt.Sprintf("%d", g.Coins), 85, 23, 100, 48, 31, color(255, 238, 199), true, DT_LEFT|DT_VCENTER|DT_SINGLELINE)
-	a.round(dc, 337, 16, 205, 68, 17, color(40, 35, 34), color(210, 165, 99), 2)
+	a.round(dc, 337, 16, 205, 68, 9, color(40, 35, 34), color(210, 165, 99), 2)
 	a.ellipse(dc, 352, 29, 39, 39, color(187, 66, 68), color(255, 218, 205), 2)
 	a.text(dc, fmt.Sprintf("%d", int(g.CastleHP)), 401, 23, 110, 48, 30, color(255, 238, 199), true, DT_LEFT|DT_VCENTER|DT_SINGLELINE)
-	a.round(dc, 652, 13, 310, 72, 17, color(40, 35, 34), color(210, 165, 99), 2)
+	a.text(dc, "ЗДОРОВЬЕ КРЕПОСТИ", 345, 3, 188, 12, 9, color(231, 207, 159), true, DT_CENTER|DT_VCENTER|DT_SINGLELINE)
+	a.round(dc, 652, 13, 310, 72, 9, color(40, 35, 34), color(210, 165, 99), 2)
 	a.text(dc, fmt.Sprintf("ВОЛНА %d / %d", g.Wave, WavesPerMission), 669, 17, 276, 39, 23, color(255, 237, 202), true, DT_CENTER|DT_VCENTER|DT_SINGLELINE)
 	progress := 0.0
 	if g.SpawnTotal > 0 {
@@ -1187,17 +1223,9 @@ func (a *App) drawGame(dc uintptr) {
 	}(), 1240, 20, 58, 53, a.hit(1240, 20, 58, 53), true, true)
 	a.button(dc, "МЕНЮ", 1304, 20, 95, 53, a.hit(1304, 20, 95, 53), true, true)
 	a.button(dc, "?", 1405, 20, 52, 53, a.hit(1405, 20, 52, 53), true, true)
-	a.round(dc, 1463, 20, 119, 53, 12, color(102, 47, 49), color(204, 119, 105), 2)
+	a.round(dc, 1463, 20, 119, 53, 8, color(102, 47, 49), color(204, 119, 105), 2)
 	a.text(dc, "ВЫХОД", 1463, 18, 119, 54, 17, color(255, 232, 215), true, DT_CENTER|DT_VCENTER|DT_SINGLELINE)
-	// Castle bar, over the end of the road.
-	a.round(dc, 1344, 116, 230, 39, 12, color(43, 37, 35), color(213, 169, 105), 2)
-	a.text(dc, "ЗДОРОВЬЕ КРЕПОСТИ", 1352, 117, 214, 17, 12, color(219, 198, 164), true, DT_CENTER|DT_VCENTER|DT_SINGLELINE)
-	a.round(dc, 1357, 139, 203, 10, 5, color(28, 27, 30), color(30, 27, 27), 1)
-	hpW := int(199 * math.Max(0, g.CastleHP/g.MaxCastleHP))
-	if hpW > 0 {
-		a.round(dc, 1359, 141, hpW, 6, 3, color(104, 185, 107), color(104, 185, 107), 1)
-	}
-	// Tutorial coach bubble.
+
 	if g.Tutorial && g.TutorialStep < 3 {
 		a.panel(dc, 22, 98, 385, 88)
 		a.drawImage(dc, "cat_mage_0.png", 29, 104, 70, 70)
@@ -1208,8 +1236,9 @@ func (a *App) drawGame(dc uintptr) {
 		a.text(dc, "СОВЕТ КОМАНДИРА", 108, 104, 280, 24, 15, color(230, 185, 111), true, DT_LEFT|DT_VCENTER|DT_SINGLELINE)
 		a.text(dc, msg, 108, 130, 280, 48, 15, color(247, 234, 211), false, DT_LEFT|DT_WORDBREAK)
 	}
-	// Bottom deck.
-	a.round(dc, 15, 758, 1083, 128, 16, color(39, 34, 35), color(199, 154, 99), 2)
+
+	// Bottom deck: selection states have a bright two-pixel frame and clear price.
+	a.round(dc, 15, 758, 1083, 128, 8, color(39, 34, 35), color(199, 154, 99), 2)
 	for i, d := range CatDefs {
 		x := 25 + i*178
 		y := 768
@@ -1217,10 +1246,13 @@ func (a *App) drawGame(dc uintptr) {
 		bg := color(62, 54, 52)
 		border := color(138, 111, 86)
 		if selected {
-			bg = color(96, 72, 48)
-			border = color(255, 207, 113)
+			bg = color(81, 91, 63)
+			border = color(255, 218, 128)
 		}
-		a.round(dc, x, y, 166, 107, 13, bg, border, 2)
+		a.rect(dc, x, y, 166, 107, bg, border, 3)
+		if selected {
+			a.line(dc, x+6, y+5, x+159, y+5, color(255, 242, 188), 2)
+		}
 		a.drawImage(dc, fmt.Sprintf("cat_%s_0.png", d.Sprite), x+9, y+8, 78, 75)
 		a.text(dc, d.ShortName, x+88, y+14, 73, 30, 15, color(250, 235, 209), true, DT_LEFT|DT_VCENTER|DT_SINGLELINE)
 		a.paw(dc, x+94, y+69, 20, color(235, 181, 82))
@@ -1230,7 +1262,8 @@ func (a *App) drawGame(dc uintptr) {
 		}
 		a.text(dc, fmt.Sprintf("%d", int(d.Cost)), x+117, y+69, 43, 24, 17, priceColor, true, DT_LEFT|DT_VCENTER|DT_SINGLELINE)
 	}
-	// Command panel / selected unit panel.
+
+	// Detailed selected-character panel remains on the right, with a much cleaner frame.
 	a.panel(dc, 1110, 758, 472, 128)
 	if g.SelectedTower >= 0 && g.towerIndex(g.SelectedTower) >= 0 {
 		idx := g.towerIndex(g.SelectedTower)
@@ -1265,6 +1298,7 @@ func (a *App) drawGame(dc uintptr) {
 		}
 		a.button(dc, freezeText, 1337, 802, 222, 60, a.hit(1337, 802, 222, 60), g.AbilityCooldown <= 0 && g.Coins >= 90, true)
 	}
+
 	if g.Paused {
 		a.fill(dc, 0, 0, ScreenW, ScreenH, color(18, 20, 25))
 		a.panel(dc, 510, 260, 580, 390)
@@ -1501,15 +1535,14 @@ func (a *App) mouseDown(x, y float64) {
 		// Select an existing defender by clicking its base.
 		for i := range g.Towers {
 			t := &g.Towers[i]
-			if math.Abs(lx-t.X) < 58 && math.Abs(ly-t.Y) < 63 {
+			if math.Abs(lx-t.X) < 70 && math.Abs(ly-t.Y) < 72 {
 				g.SelectedTower = t.ID
 				g.SelectedType = -1
 				return
 			}
 		}
-		if lx > 400 && lx < 1240 && ly > 210 && ly < 752 && g.SelectedType >= 0 {
-			lane, col := a.cellFromPoint(lx, ly)
-			if g.PlaceTower(g.SelectedType, lane, col) {
+		if g.SelectedType >= 0 {
+			if lane, col, ok := a.boardCellAt(lx, ly); ok && g.PlaceTower(g.SelectedType, lane, col) {
 				a.playClick()
 			}
 			return
@@ -1607,18 +1640,25 @@ func (a *App) mouseUp(x, y float64) {
 	a.CursorX, a.CursorY = lx, ly
 	g := a.Game
 	if g.Mode == ModeGame && g.Dragging {
-		if a.Moved && lx > 390 && lx < 1240 && ly > 205 && ly < 752 {
-			lane, col := a.cellFromPoint(lx, ly)
-			if g.PlaceTower(g.SelectedType, lane, col) {
-				a.playClick()
-				if g.Tutorial {
-					g.TutorialStep = 1
-				}
+		if lane, col, ok := a.boardCellAt(lx, ly); a.Moved && ok && g.SelectedType >= 0 && g.PlaceTower(g.SelectedType, lane, col) {
+			a.playClick()
+			if g.Tutorial {
+				g.TutorialStep = 1
 			}
 		}
 		g.Dragging = false
 	}
 }
+
+func (a *App) boardCellAt(x, y float64) (int, int, bool) {
+	lane, col := a.cellFromPoint(x, y)
+	if lane < 0 || lane >= LaneCount || col < 0 || col >= len(TowerX) {
+		return 0, 0, false
+	}
+	inside := math.Abs(x-TowerX[col]) <= 66 && math.Abs(y-LaneY[lane]) <= 43
+	return lane, col, inside
+}
+
 func (a *App) cellFromPoint(x, y float64) (int, int) {
 	lane := 0
 	best := math.Abs(y - LaneY[0])

@@ -1,30 +1,27 @@
-KOSHKI-KROSHKI v13
+KOSHKI-KROSHKI v14 — PIXEL ART + LEFT DEFENCE
 Target: Windows 10/11 x64
 Application: native Win32 / Go
 
-Animation changes:
-- Cats: 12 idle frames + 12 attack frames per class (6 classes).
-- Dogs: 16 interpolated gallop frames per type (5 types).
-- Animation clocks are aligned to the 30 FPS presentation loop.
-- SVG asset generation uses explicit palettes and Catmull-Rom interpolation.
+Visual redesign:
+- Compact pixel-art cats and dogs, authored on a 37x37 canvas and enlarged
+  with nearest-neighbour sampling.
+- Cats face RIGHT; dogs face LEFT.
+- Cat fortress is on the LEFT; enemy entrance is on the RIGHT.
+- Enemies move right-to-left; cat projectiles move left-to-right.
+- Five clearer deployment lanes with square placement cells and selection brackets.
+- Pixel-preserving window scaling; no HALFTONE blur.
+- 60 FPS target presentation loop to reduce movement stepping.
+- Attack sequences are not restarted by rapid repeat shots before the current cycle completes.
 
-Resources:
-- 399 PNG files embedded in the executable.
-- Three battle maps and one menu background.
-- Game rules and balance retained from the v12 source baseline.
+Animation:
+- Cats: 16 idle frames + 12 attack frames per class (6 classes).
+- Dogs: 24 walk frames per type (5 types), one coherent stride cycle.
+- Runtime animation advances at 16 FPS for cat idles and 24 FPS for dogs.
 
-Validation performed in the build environment:
+Validation expected in the build environment:
 - go test ./...
 - go vet ./...
 - Windows x64 release and diagnostic executables cross-compiled.
-- Runtime PNG manifest and animation-frame uniqueness tests passed.
 
-Limit:
-The Windows GUI could not be launched in the Linux build environment.
-Please run KoshkiKroshki.exe on Windows 10/11. If it does not start, use
-START_WITH_LOG.bat and provide the console output and startup.log.
-
-Source baseline note:
-The latest source archive available in the project library for this build was
-KoshkiKroshki_v12_Source.zip. This v13 package extends that saved baseline;
-it is not represented as a continuation of an unavailable v16/v17 archive.
+The Windows GUI must still be launched on a Windows 10/11 machine for visual
+acceptance testing.

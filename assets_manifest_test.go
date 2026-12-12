@@ -20,7 +20,7 @@ func TestEmbeddedRuntimeAssetManifest(t *testing.T) {
 	cats := []string{"archer", "cannon", "mage", "guard", "bomber", "medic"}
 	for _, cat := range cats {
 		for frame := 0; frame < CatAnimFrames; frame++ {
-			for _, size := range []int{148, 154} {
+			for _, size := range []int{148} {
 				name := fmt.Sprintf("cat_%s_%d_%dx%d.png", cat, frame, size, size)
 				expected[name] = [2]int{size, size}
 			}
